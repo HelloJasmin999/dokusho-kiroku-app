@@ -17,6 +17,20 @@ function saveBooks(books){
   fs.writeFileSync(DATA_FILE, JSON.stringify(books, null, 2), "utf8");
 }
 
+const MAX_BODY_BYTES = 2_000_000; // 2MB
+const LIMITS = { title: 200, author: 200, memo: 5000 };
+
+function validateBooks(books){
+  if (!Array.isArray(books)) return "データの形式が正しくありません";
+  for (const b of books) {
+    if (typeof b.title !== "string" || !b.title.trim()) return "タイトルが空の本があります";
+    if (b.title.length > LIMITS.title) return `タイトルが長すぎる本があります(上限${LIMITS.title}文字)`;
+    if (b.author && String(b.author).length > LIMITS.author) return `著者名が長すぎる本があります(上限${LIMITS.author}文字)`;
+    if (b.memo && String(b.memo).length > LIMITS.memo) return `感想メモが長すぎる本があります(上限${LIMITS.memo}文字)`;
+  }
+  return null;
+}
+
 const MIME = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
 
 function serveStatic(req, res){
@@ -44,16 +58,32 @@ function handleGetBooks(req, res){
 
 function handleSaveBooks(req, res){
   let body = "";
-  req.on("data", (chunk) => (body += chunk));
+  let tooLarge = false;
+  req.on("data", (chunk) => {
+    if (tooLarge) return;
+    body += chunk;
+    if (body.length > MAX_BODY_BYTES) {
+      tooLarge = true;
+      res.writeHead(413, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify({ ok: false, error: "送信データが大きすぎます" }));
+      req.destroy();
+    }
+  });
   req.on("end", () => {
+    if (tooLarge) return;
     try{
       const books = JSON.parse(body);
+      const error = validateBooks(books);
+      if (error) {
+        res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
+        return res.end(JSON.stringify({ ok: false, error }));
+      }
       saveBooks(books);
       res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
       res.end(JSON.stringify({ ok: true }));
     }catch(e){
       res.writeHead(400, { "Content-Type": "application/json; charset=utf-8" });
-      res.end(JSON.stringify({ ok: false, error: e.message }));
+      res.end(JSON.stringify({ ok: false, error: "送信データを解釈できませんでした" }));
     }
   });
 }
